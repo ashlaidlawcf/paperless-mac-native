@@ -376,6 +376,7 @@ struct PaperCell: View {
 struct FramedImage: View {
     @Environment(AppModel.self) private var model
     let paper: Paper
+    /// A stored image kind, or "original" for the undithered photo (dithered if there isn't one).
     let kind: String
     @State private var image: NSImage?
     @State private var failed = false
@@ -394,7 +395,7 @@ struct FramedImage: View {
                     .resizable()
                     .interpolation(kind == ".png" ? .none : .high)
                     .aspectRatio(contentMode: .fit)
-                    .padding(kind == ".png" ? 0 : 6)
+                    .padding(kind == "thumbnail.jpg" ? 6 : 0)
             } else if failed {
                 Image(systemName: paper.isSlideshow ? "play.rectangle.on.rectangle" : "photo")
                     .font(.largeTitle)
@@ -409,8 +410,14 @@ struct FramedImage: View {
         .shadow(color: .black.opacity(0.18), radius: 3, y: 1.5)
         .task(id: "\(paper.id)-\(paper.imageVersion)-\(kind)") {
             failed = false
-            image = await ImageLoader.shared.image(for: paper, kind: kind, client: model.client)
-            failed = image == nil
+            var loaded: NSImage?
+            for k in kind == "original" ? ["original.jpg", "original.png", ".png"] : [kind] {
+                loaded = await ImageLoader.shared.image(for: paper, kind: k, client: model.client)
+                if loaded != nil || Task.isCancelled { break }
+            }
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = loaded == nil
         }
     }
 }

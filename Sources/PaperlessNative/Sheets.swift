@@ -273,7 +273,7 @@ struct FrameInspector: View {
             Form {
                 Section("Now Showing") {
                     if let id = device.paper, let paper = model.paper(id: id) {
-                        FramedImage(paper: paper, kind: ".png")
+                        FramedImage(paper: paper, kind: "original")
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                         LabeledContent("Item", value: paper.displayName)
