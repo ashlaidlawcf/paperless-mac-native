@@ -7,6 +7,7 @@ struct LibraryView: View {
 
     @State private var selection: Set<String> = []
     @State private var previewPaper: Paper?
+    @State private var editingPaper: Paper?
     @State private var renamingPaper: Paper?
     @State private var renameText = ""
     @State private var confirmDelete = false
@@ -111,6 +112,11 @@ struct LibraryView: View {
                 SlideshowEditor(slideshow: paper)
             } else {
                 PaperPreview(paper: paper)
+            }
+        }
+        .sheet(item: $editingPaper) { paper in
+            if let device = model.device(id: paper.deviceId) {
+                PhotoEditor(paper: paper, device: device)
             }
         }
         .sheet(item: $renamingPaper) { paper in
@@ -224,6 +230,10 @@ struct LibraryView: View {
             Divider()
         }
 
+        if paper.kind == "image" {
+            Button("Edit Photo…") { editingPaper = paper }
+                .disabled(ids.count > 1 || device == nil)
+        }
         Button("Rename…") {
             renameText = paper.name ?? ""
             renamingPaper = paper
@@ -284,6 +294,15 @@ struct LibraryView: View {
                     Label("Show on Frame", systemImage: "photo.artframe")
                 }
                 .help("Show the selected photo on its frame at the next wake-up")
+                if p.kind == "image" {
+                    Button {
+                        editingPaper = p
+                    } label: {
+                        Label("Edit Photo", systemImage: "crop.rotate")
+                    }
+                    .keyboardShortcut("e")
+                    .help("Crop, rotate, or fit the photo (⌘E)")
+                }
             }
             Button {
                 showPhotosLibrary = true

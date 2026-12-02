@@ -117,6 +117,12 @@ struct FrameModel: Sendable {
     let width: Int
     let height: Int
 
+    /// Panel size in pixels for the way the frame hangs.
+    func size(landscape: Bool) -> CGSize {
+        let long = max(width, height), short = min(width, height)
+        return CGSize(width: landscape ? long : short, height: landscape ? short : long)
+    }
+
     init(kind: String?) {
         switch kind {
         case "openpaper13": name = "OpenPaper 13"; width = 1600; height = 1200

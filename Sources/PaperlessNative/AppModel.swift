@@ -184,7 +184,7 @@ final class AppModel {
                 let meta: JSONValue = .object([
                     "id": .string(UUID().uuidString.lowercased()),
                     "lut": .string("default"),
-                    "orientation": .string(prepared.orientation),
+                    "orientation": .string(prepared.edit.orientation),
                     "frameKind": .string(device.kind ?? "epd7"),
                 ])
                 let body = PaperBody(
@@ -192,7 +192,7 @@ final class AppModel {
                     deviceId: device.id, kind: "image", meta: meta, organization: org
                 )
                 try await serially {
-                    try await self.addWithoutShowing(body, prepared: prepared, device: device)
+                    try await self.addWithoutShowing(body, prepared: prepared, source: raw, device: device)
                 }
                 setJob(job.id, .done)
             } catch {
@@ -205,10 +205,23 @@ final class AppModel {
         uploads.removeAll { job in jobs.contains { $0.id == job.id } && job.state == .done }
     }
 
+    private func addWithoutShowing(_ body: PaperBody, prepared: ImagePrep.Prepared, source: Data, device: Device) async throws {
+        try await preservingPicture(on: device.id, org: body.organization) { uploadStarting in
+            let paper = try await self.client.createPaper(body)
+            uploadStarting()
+            // Sending only `picture` lets the server dither for the panel.
+            try await self.client.uploadImage(paperId: paper.id, files: [
+                .init(field: "picture", filename: prepared.filename, mimeType: "image/jpeg", data: prepared.data)
+            ])
+            // Only needed for later edits, so a full disk shouldn't fail the upload.
+            try? OriginalStore.save(id: paper.id, photo: source, edit: prepared.edit)
+        }
+    }
+
     /// The server pushes every uploaded photo to the frame, so put the previous picture
     /// back straight away. An empty frame has nothing to put back and shows the new photo.
-    private func addWithoutShowing(_ body: PaperBody, prepared: ImagePrep.Prepared, device: Device) async throws {
-        let before = try await client.devices(organization: body.organization).first { $0.id == device.id }?.paper
+    private func preservingPicture(on deviceID: String, org: String, _ work: (_ uploadStarting: () -> Void) async throws -> Void) async throws {
+        let before = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
         var previousPNG: Data?
         if let before {
             // Fetched first: without it the frame couldn't be restored, so don't upload at all.
@@ -217,13 +230,8 @@ final class AppModel {
         var uploadStarted = false
         let result: Result<Void, Error>
         do {
-            try await keepingCurrentPaper(on: device.id) {
-                let paper = try await client.createPaper(body)
-                uploadStarted = true
-                // Sending only `picture` lets the server resize and dither for the panel.
-                try await client.uploadImage(paperId: paper.id, files: [
-                    .init(field: "picture", filename: prepared.filename, mimeType: "image/jpeg", data: prepared.data)
-                ])
+            try await keepingCurrentPaper(on: deviceID) {
+                try await work { uploadStarted = true }
             }
             result = .success(())
         } catch {
@@ -231,18 +239,71 @@ final class AppModel {
         }
         if uploadStarted, let previousPNG {
             do {
-                try await client.uploadToDevice(id: device.id, devicePNG: previousPNG)
+                try await client.uploadToDevice(id: deviceID, devicePNG: previousPNG)
             } catch {
                 throw APIError.http(0, "The app couldn’t put the previous picture back on the frame. Use Show on Frame to choose a picture.")
             }
         }
         try result.get()
         if let before {
-            let after = try await client.devices(organization: body.organization).first { $0.id == device.id }?.paper
+            let after = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
             if after != before {
-                throw APIError.http(0, "The photo was added, but the server marked it as the current picture. Use Show on Frame to choose a picture.")
+                throw APIError.http(0, "The photo was saved, but the server marked it as the current picture. Use Show on Frame to choose a picture.")
             }
         }
+    }
+
+    // MARK: Editing
+
+    /// The full original if this Mac has it, otherwise the server's copy.
+    func editableSource(for paper: Paper) async throws -> (data: Data, edit: PhotoEdit?, isOriginal: Bool) {
+        if let data = OriginalStore.photo(for: paper.id) {
+            return (data, OriginalStore.edit(for: paper.id), true)
+        }
+        for kind in ["original.jpg", "original.png"] {
+            if let url = try? await client.signedImageURL(paperId: paper.id, kind: kind),
+               let data = try? await client.download(url) { return (data, nil, false) }
+        }
+        throw APIError.http(0, "The photo couldn’t be downloaded.")
+    }
+
+    /// Re-renders the photo. If it's on display the frame updates too; otherwise the frame is left alone.
+    func saveEdit(_ edit: PhotoEdit, of paper: Paper, source: Data, device: Device) async throws {
+        guard let org = paper.organization ?? selectedOrganizationID,
+              let prepared = ImagePrep.prepare(data: source, suggestedName: paper.displayName, frame: device.model, edit: edit) else {
+            throw APIError.http(0, "The edited photo couldn’t be created.")
+        }
+        // Keep the source before the server's copy is replaced by the edited one.
+        let previousEdit = OriginalStore.edit(for: paper.id)
+        try OriginalStore.save(id: paper.id, photo: source, edit: edit)
+        busyPaperIDs.insert(paper.id)
+        defer { busyPaperIDs.remove(paper.id) }
+        do {
+            try await serially {
+                func upload(force: Bool) async throws {
+                    try await self.client.uploadImage(
+                        paperId: paper.id,
+                        files: [.init(field: "picture", filename: "photo.jpg", mimeType: "image/jpeg", data: prepared.data)],
+                        settings: .object(["orientation": .string(edit.orientation)]),
+                        forceUpload: force)
+                }
+                let current = try await self.client.devices(organization: org).first { $0.id == device.id }?.paper
+                if current == paper.id {
+                    try await upload(force: true)
+                } else {
+                    try await self.preservingPicture(on: device.id, org: org) { uploadStarting in
+                        uploadStarting()
+                        try await upload(force: false)
+                    }
+                }
+            }
+        } catch {
+            // Never remove the photo here: the server may already have replaced its own copy.
+            if let previousEdit { try? OriginalStore.save(id: paper.id, photo: source, edit: previousEdit) }
+            await reloadQuietly()
+            throw error
+        }
+        await reloadQuietly()
     }
 
     /// Runs changes that can affect a frame's picture one at a time, so restoring the
@@ -325,7 +386,7 @@ final class AppModel {
     func delete(_ ids: Set<String>) async {
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for id in ids { group.addTask { try await self.client.deletePaper(id: id) } }
+                for id in ids { group.addTask { try await self.client.deletePaper(id: id); OriginalStore.remove(id: id) } }
                 try await group.waitForAll()
             }
         } catch { present(error) }
