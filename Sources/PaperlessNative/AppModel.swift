@@ -141,9 +141,18 @@ final class AppModel {
 
     /// Returns whether the new interval was saved.
     func setUpdateInterval(_ seconds: Int, for device: Device) async -> Bool {
+        await changeSettings(of: device) { $0["sleepTime"] = .string(String(seconds)) }
+    }
+
+    /// Returns whether the schedule was saved.
+    func setNightSleep(_ sleep: NightSleep, for device: Device) async -> Bool {
+        await changeSettings(of: device) { $0["updateSchedule"] = sleep.schedule(updating: $0["updateSchedule"]) }
+    }
+
+    private func changeSettings(of device: Device, _ change: @escaping (inout [String: JSONValue]) -> Void) async -> Bool {
         do {
             try await serially {
-                let meta = try await self.client.setUpdateInterval(seconds, deviceID: device.id)
+                let meta = try await self.client.updateDeviceMeta(deviceID: device.id, change)
                 if let i = self.devices.firstIndex(where: { $0.id == device.id }) { self.devices[i].meta = meta }
             }
             return true

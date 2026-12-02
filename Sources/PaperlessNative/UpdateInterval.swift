@@ -75,7 +75,7 @@ struct UpdateRows: View {
                 Text("Batteries last about \(life)")
             }
             if device.hasUpdateSchedule {
-                Text("A schedule set in the paperlesspaper app limits when the frame checks.")
+                Text("A schedule limits when the frame checks.")
             }
             if changed {
                 Text("Starts after the frame’s next update. Press its button to start now.")

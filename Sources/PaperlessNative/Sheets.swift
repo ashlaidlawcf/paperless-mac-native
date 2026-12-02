@@ -302,6 +302,7 @@ struct FrameInspector: View {
                         LabeledContent("Device ID") { Text(serial).textSelection(.enabled).font(.caption.monospaced()) }
                     }
                 }
+                NightSleepSection(device: device)
                 Section {
                     if loadingEvents && events.isEmpty {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity)

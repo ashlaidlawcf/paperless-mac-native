@@ -111,9 +111,9 @@ final class APIClient: @unchecked Sendable {
         return device["deviceStatus"]
     }
 
-    /// Changes only the check interval. The server replaces all of `meta`, so send back the
+    /// Changes some frame settings. The server replaces all of `meta`, so send back the
     /// latest copy with everything else untouched. Returns the saved `meta`.
-    func setUpdateInterval(_ seconds: Int, deviceID: String) async throws -> JSONValue {
+    func updateDeviceMeta(deviceID: String, _ change: (inout [String: JSONValue]) -> Void) async throws -> JSONValue {
         struct Body: Encodable { let meta: JSONValue }
         let device: JSONValue = try await get("devices/\(deviceID)")
         guard device["id"] != nil || device["_id"] != nil else { throw APIError.invalidResponse }
@@ -123,7 +123,7 @@ final class APIClient: @unchecked Sendable {
         case nil, .null?: meta = [:]
         default: throw APIError.invalidResponse
         }
-        meta["sleepTime"] = .string(String(seconds))
+        change(&meta)
         var req = try makeRequest("PATCH", "devices/\(deviceID)")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try encoder.encode(Body(meta: .object(meta)))
