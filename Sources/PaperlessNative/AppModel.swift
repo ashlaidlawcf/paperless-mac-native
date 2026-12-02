@@ -178,7 +178,7 @@ final class AppModel {
             setJob(job.id, .uploading)
             do {
                 guard let raw = item.1(),
-                      let prepared = ImagePrep.prepare(data: raw, suggestedName: item.0) else {
+                      let prepared = ImagePrep.prepare(data: raw, suggestedName: item.0, frame: device.model) else {
                     throw APIError.http(0, "“\(item.0)” isn’t an image macOS can read.")
                 }
                 let meta: JSONValue = .object([

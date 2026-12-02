@@ -56,25 +56,41 @@ enum ImagePrep {
         let orientation: String
     }
 
-    /// Converts any image (HEIC, RAW, PNG…) into an upright sRGB JPEG capped at `maxPixel`,
-    /// so the server can resize and dither it reliably.
-    static func prepare(data: Data, suggestedName: String, maxPixel: Int = 3200) -> Prepared? {
+    /// Converts any image (HEIC, RAW, PNG…) into an upright sRGB JPEG at the frame's exact size,
+    /// center-cropped to fill it. The server stretches anything with a different shape.
+    static func prepare(data: Data, suggestedName: String, frame: FrameModel) -> Prepared? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceThumbnailMaxPixelSize: 6000,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let landscape = cg.width > cg.height
+        let long = max(frame.width, frame.height), short = min(frame.width, frame.height)
+        let width = landscape ? long : short, height = landscape ? short : long
+
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let scale = max(CGFloat(width) / CGFloat(cg.width), CGFloat(height) / CGFloat(cg.height))
+        let drawn = CGSize(width: CGFloat(cg.width) * scale, height: CGFloat(cg.height) * scale)
+        context.draw(cg, in: CGRect(x: (CGFloat(width) - drawn.width) / 2, y: (CGFloat(height) - drawn.height) / 2,
+                                    width: drawn.width, height: drawn.height))
+        guard let cropped = context.makeImage() else { return nil }
+
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        CGImageDestinationAddImage(dest, cropped, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
         let base = (suggestedName as NSString).deletingPathExtension
         return Prepared(
             data: out as Data,
             filename: (base.isEmpty ? "photo" : base) + ".jpg",
-            orientation: cg.width > cg.height ? "landscape" : "portrait"
+            orientation: landscape ? "landscape" : "portrait"
         )
     }
 }
