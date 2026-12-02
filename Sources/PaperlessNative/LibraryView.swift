@@ -15,6 +15,8 @@ struct LibraryView: View {
     @State private var pendingImport: PendingImport?
     @State private var isDropTargeted = false
     @FocusState private var gridFocused: Bool
+    @AppStorage("photoSize") private var photoSize = 170.0
+    @State private var pinchStartSize: Double?
 
     enum PendingImport {
         case files([URL])
@@ -123,9 +125,9 @@ struct LibraryView: View {
 
     private var grid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 22)], spacing: 26) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: photoSize, maximum: photoSize * 1.4), spacing: 22)], spacing: 26) {
                 ForEach(entries) { paper in
-                    PaperCell(paper: paper, isSelected: selection.contains(paper.id))
+                    PaperCell(paper: paper, isSelected: selection.contains(paper.id), large: photoSize > 280)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { previewPaper = paper }
                         .onTapGesture { tap(paper) }
@@ -136,6 +138,15 @@ struct LibraryView: View {
         }
         .background(Color(nsColor: .textBackgroundColor).opacity(0.0001))
         .onTapGesture { selection = [] }
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { value in
+                    let start = pinchStartSize ?? photoSize
+                    pinchStartSize = start
+                    photoSize = min(600, max(90, start * value.magnification))
+                }
+                .onEnded { _ in pinchStartSize = nil }
+        )
         .focusable()
         .focusEffectDisabled()
         .focused($gridFocused)
@@ -238,7 +249,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("Drop Photos Here", systemImage: "square.and.arrow.down.on.square")
             } description: {
-                Text("Drag photos from Finder or Photos to send them to your frame. They’re resized and dithered for the e-ink panel automatically.")
+                Text("Drag photos from Finder or Photos to add them to your library, then choose which one to show. They’re resized and dithered for the e-ink panel automatically.")
             } actions: {
                 Button("Choose Photos…") { model.importRequested = true }
                     .buttonStyle(.glassProminent)
@@ -308,11 +319,13 @@ struct PaperCell: View {
     @Environment(AppModel.self) private var model
     let paper: Paper
     let isSelected: Bool
+    /// Big enough that the small thumbnail would look blurry.
+    var large = false
 
     var body: some View {
         let showing = model.devicesShowing(paper)
         VStack(spacing: 8) {
-            FramedImage(paper: paper, kind: "thumbnail.jpg")
+            FramedImage(paper: paper, kind: large ? "original" : "thumbnail.jpg", mat: 6)
                 .overlay(alignment: .topLeading) {
                     if !showing.isEmpty {
                         Label("On Display", systemImage: "dot.radiowaves.left.and.right")
@@ -378,6 +391,7 @@ struct FramedImage: View {
     let paper: Paper
     /// A stored image kind, or "original" for the undithered photo (dithered if there isn't one).
     let kind: String
+    var mat: CGFloat = 0
     @State private var image: NSImage?
     @State private var failed = false
 
@@ -395,7 +409,7 @@ struct FramedImage: View {
                     .resizable()
                     .interpolation(kind == ".png" ? .none : .high)
                     .aspectRatio(contentMode: .fit)
-                    .padding(kind == "thumbnail.jpg" ? 6 : 0)
+                    .padding(mat)
             } else if failed {
                 Image(systemName: paper.isSlideshow ? "play.rectangle.on.rectangle" : "photo")
                     .font(.largeTitle)
@@ -437,11 +451,11 @@ struct UploadStatusBar: View {
                 if let active {
                     ProgressView(value: Double(done + failed.count), total: Double(jobs.count))
                         .frame(width: 120)
-                    Text("Sending “\(active.name)” to your frame…")
+                    Text("Adding “\(active.name)”…")
                         .lineLimit(1)
                 } else if failed.isEmpty {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(done == 1 ? "1 photo sent. It appears at the frame’s next wake-up." : "\(done) photos sent. They appear at the frame’s next wake-up.")
+                    Text(done == 1 ? "1 photo added" : "\(done) photos added")
                 }
                 if !failed.isEmpty {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

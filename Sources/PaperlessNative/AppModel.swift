@@ -40,6 +40,7 @@ final class AppModel {
     var errorMessage: String?
     var uploads: [UploadJob] = []
     var busyPaperIDs: Set<String> = []
+    private var lastFrameTask: Task<Void, Error>?
     var importRequested = false
 
     init() {
@@ -190,11 +191,9 @@ final class AppModel {
                     name: (item.0 as NSString).deletingPathExtension,
                     deviceId: device.id, kind: "image", meta: meta, organization: org
                 )
-                let paper = try await client.createPaper(body)
-                // Sending only `picture` lets the server resize and dither for the panel.
-                try await client.uploadImage(paperId: paper.id, files: [
-                    .init(field: "picture", filename: prepared.filename, mimeType: "image/jpeg", data: prepared.data)
-                ])
+                try await serially {
+                    try await self.addWithoutShowing(body, prepared: prepared, device: device)
+                }
                 setJob(job.id, .done)
             } catch {
                 setJob(job.id, .failed(error.localizedDescription))
@@ -204,6 +203,58 @@ final class AppModel {
         // Let finished jobs linger briefly so the user sees them complete.
         try? await Task.sleep(for: .seconds(3))
         uploads.removeAll { job in jobs.contains { $0.id == job.id } && job.state == .done }
+    }
+
+    /// The server pushes every uploaded photo to the frame, so put the previous picture
+    /// back straight away. An empty frame has nothing to put back and shows the new photo.
+    private func addWithoutShowing(_ body: PaperBody, prepared: ImagePrep.Prepared, device: Device) async throws {
+        let before = try await client.devices(organization: body.organization).first { $0.id == device.id }?.paper
+        var previousPNG: Data?
+        if let before {
+            // Fetched first: without it the frame couldn't be restored, so don't upload at all.
+            previousPNG = try await client.download(client.signedImageURL(paperId: before, kind: ".png"))
+        }
+        var uploadStarted = false
+        let result: Result<Void, Error>
+        do {
+            try await keepingCurrentPaper(on: device.id) {
+                let paper = try await client.createPaper(body)
+                uploadStarted = true
+                // Sending only `picture` lets the server resize and dither for the panel.
+                try await client.uploadImage(paperId: paper.id, files: [
+                    .init(field: "picture", filename: prepared.filename, mimeType: "image/jpeg", data: prepared.data)
+                ])
+            }
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        if uploadStarted, let previousPNG {
+            do {
+                try await client.uploadToDevice(id: device.id, devicePNG: previousPNG)
+            } catch {
+                throw APIError.http(0, "The app couldn’t put the previous picture back on the frame. Use Show on Frame to choose a picture.")
+            }
+        }
+        try result.get()
+        if let before {
+            let after = try await client.devices(organization: body.organization).first { $0.id == device.id }?.paper
+            if after != before {
+                throw APIError.http(0, "The photo was added, but the server marked it as the current picture. Use Show on Frame to choose a picture.")
+            }
+        }
+    }
+
+    /// Runs changes that can affect a frame's picture one at a time, so restoring the
+    /// previous picture can't overwrite one chosen in the meantime.
+    private func serially(_ work: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = lastFrameTask
+        let task = Task { @MainActor in
+            _ = await previous?.result
+            try await work()
+        }
+        lastFrameTask = task
+        try await task.value
     }
 
     private func setJob(_ id: UUID, _ state: UploadJob.State) {
@@ -220,6 +271,10 @@ final class AppModel {
     func showOnFrame(_ paper: Paper) async {
         busyPaperIDs.insert(paper.id)
         defer { busyPaperIDs.remove(paper.id) }
+        try? await serially { await self.sendToFrame(paper) }
+    }
+
+    private func sendToFrame(_ paper: Paper) async {
         do {
             // Uploading alone doesn't change the frame's current paper; saving the paper does.
             func makeCurrent() async throws {
@@ -255,6 +310,10 @@ final class AppModel {
     }
 
     func rename(_ paper: Paper, to name: String) async {
+        try? await serially { await self.saveName(paper, name) }
+    }
+
+    private func saveName(_ paper: Paper, _ name: String) async {
         do {
             try await keepingCurrentPaper(on: paper.deviceId) {
                 try await client.updatePaper(id: paper.id, body(for: paper, name: name, meta: paper.meta))
@@ -275,6 +334,10 @@ final class AppModel {
     }
 
     func createSlideshow(named name: String, with ids: [String], on device: Device, showNow: Bool) async {
+        try? await serially { await self.saveNewSlideshow(named: name, with: ids, on: device, showNow: showNow) }
+    }
+
+    private func saveNewSlideshow(named name: String, with ids: [String], on device: Device, showNow: Bool) async {
         guard let org = selectedOrganizationID else { return }
         let photos = ids.compactMap(paper(id:)).filter { !$0.isSlideshow }
         let orientation = photos.first?.orientation ?? "portrait"
@@ -304,6 +367,10 @@ final class AppModel {
     }
 
     func setSlideshowPhotos(_ slideshow: Paper, ids: [String]) async {
+        try? await serially { await self.saveSlideshowPhotos(slideshow, ids: ids) }
+    }
+
+    private func saveSlideshowPhotos(_ slideshow: Paper, ids: [String]) async {
         var meta = slideshow.meta?.objectValue ?? [:]
         meta["selectedPapers"] = .object(Dictionary(uniqueKeysWithValues: ids.map { ($0, JSONValue.bool(true)) }))
         if case .number? = meta["currentSlide"] {} else { meta["currentSlide"] = .number(0) }
@@ -328,7 +395,14 @@ final class AppModel {
     private func keepingCurrentPaper(on deviceID: String?, _ edit: () async throws -> Void) async throws {
         guard let org = selectedOrganizationID, let deviceID else { return try await edit() }
         let before = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
-        try await edit()
+        // Put the previous paper back even if the edit failed partway.
+        let result: Result<Void, Error>
+        do { try await edit(); result = .success(()) } catch { result = .failure(error) }
+        try await restoreCurrentPaper(before, on: deviceID, org: org)
+        try result.get()
+    }
+
+    private func restoreCurrentPaper(_ before: String?, on deviceID: String, org: String) async throws {
         guard let before else { return }
         let after = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
         guard after != before,

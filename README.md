@@ -5,7 +5,9 @@ A native SwiftUI app for managing the photos on a [paperlesspaper](https://paper
 ## Features
 - Sidebar with All Photos, Slideshows, and each of your frames
 - Drag photos in from Finder or Photos, or import from files (⇧⌘I) or your Photos library
+  - New photos don't replace the picture on the frame; choose one with Show on Frame
   - Images are converted to upright JPEGs, then the server resizes and dithers them for the panel
+- Pinch to resize the photos
 - A green "On Display" badge on whatever each frame is currently showing
 - Show on Frame, Rename, Delete (⌫), and Quick Look (Space or double-click), with an "On Frame" (dithered) / "Original" toggle
 - Create and edit slideshows

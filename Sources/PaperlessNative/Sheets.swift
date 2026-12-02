@@ -191,7 +191,7 @@ struct SlideshowEditor: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 160), spacing: 16)], spacing: 16) {
                     ForEach(ids, id: \.self) { id in
                         if let paper = model.paper(id: id) {
-                            FramedImage(paper: paper, kind: "thumbnail.jpg")
+                            FramedImage(paper: paper, kind: "thumbnail.jpg", mat: 6)
                                 .overlay(alignment: .topTrailing) {
                                     Button {
                                         ids.removeAll { $0 == id }

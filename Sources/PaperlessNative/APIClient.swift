@@ -155,7 +155,19 @@ final class APIClient: @unchecked Sendable {
     /// POST /papers/uploadSingleImage/:paperId — uploads and pushes the paper to its frame.
     /// With only `picture`, the server resizes and dithers for the frame.
     func uploadImage(paperId: String, files: [UploadFile], settings: JSONValue? = nil, forceUpload: Bool = false) async throws {
-        var req = try makeRequest("POST", "papers/uploadSingleImage/\(paperId)")
+        try await uploadMultipart("papers/uploadSingleImage/\(paperId)", files: files, settings: settings, forceUpload: forceUpload)
+    }
+
+    /// POST /devices/uploadSingleImage/:deviceId — sends a device-ready picture to the frame
+    /// without touching any paper or advancing a slideshow.
+    func uploadToDevice(id: String, devicePNG: Data) async throws {
+        try await uploadMultipart("devices/uploadSingleImage/\(id)", files: [
+            .init(field: "picture", filename: "device.png", mimeType: "image/png", data: devicePNG)
+        ])
+    }
+
+    private func uploadMultipart(_ path: String, files: [UploadFile], settings: JSONValue? = nil, forceUpload: Bool = false) async throws {
+        var req = try makeRequest("POST", path)
         req.timeoutInterval = 180
         let boundary = "Boundary-\(UUID().uuidString)"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -175,7 +187,11 @@ final class APIClient: @unchecked Sendable {
         if forceUpload { field("forceUpload", "true") }
         body.append("--\(boundary)--\r\n")
         req.httpBody = body
-        _ = try await send(req)
+        let data = try await send(req)
+        // The server reports a failed hand-off to the frame with a 200 status.
+        if let json = try? decoder.decode(JSONValue.self, from: data), json["uploadFailed"] == .bool(true) {
+            throw APIError.http(502, "The server couldn’t send the picture to the frame.")
+        }
     }
 
     /// GET /devices/events/:deviceId — wake-ups and update states reported by the frame.
