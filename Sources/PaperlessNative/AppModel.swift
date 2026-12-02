@@ -215,6 +215,10 @@ final class AppModel {
         busyPaperIDs.insert(paper.id)
         defer { busyPaperIDs.remove(paper.id) }
         do {
+            // Uploading alone doesn't change the frame's current paper; saving the paper does.
+            func makeCurrent() async throws {
+                try await client.updatePaper(id: paper.id, body(for: paper, name: paper.name, meta: paper.meta))
+            }
             if paper.isPhoto {
                 // Re-send the stored images: device-ready .png as-is, original kept for edits.
                 let devicePNG = try await client.download(client.signedImageURL(paperId: paper.id, kind: ".png"))
@@ -231,9 +235,11 @@ final class AppModel {
                                        mimeType: original.1.hasSuffix("jpg") ? "image/jpeg" : "image/png", data: original.0))
                 }
                 files.append(.init(field: "pictureDevice", filename: "device.png", mimeType: "image/png", data: devicePNG))
+                try await makeCurrent()
                 try await client.uploadImage(paperId: paper.id, files: files, forceUpload: true)
             } else {
                 // Slideshows and integrations are rendered server-side.
+                try await makeCurrent()
                 try await client.uploadImage(paperId: paper.id, files: [], forceUpload: true)
             }
             await reloadQuietly()
@@ -244,7 +250,9 @@ final class AppModel {
 
     func rename(_ paper: Paper, to name: String) async {
         do {
-            try await client.updatePaper(id: paper.id, body(for: paper, name: name, meta: paper.meta))
+            try await keepingCurrentPaper(on: paper.deviceId) {
+                try await client.updatePaper(id: paper.id, body(for: paper, name: name, meta: paper.meta))
+            }
             if let i = papers.firstIndex(where: { $0.id == paper.id }) { papers[i].name = name }
         } catch { present(error) }
     }
@@ -274,9 +282,16 @@ final class AppModel {
             "currentSlide": .number(0),
         ])
         do {
-            let show = try await client.createPaper(PaperBody(
-                name: name.isEmpty ? nil : name, deviceId: device.id, kind: "slides", meta: meta, organization: org))
-            if showNow { try await client.uploadImage(paperId: show.id, files: []) }
+            let newShow = PaperBody(
+                name: name.isEmpty ? nil : name, deviceId: device.id, kind: "slides", meta: meta, organization: org)
+            if showNow {
+                let show = try await client.createPaper(newShow)
+                try await client.uploadImage(paperId: show.id, files: [])
+            } else {
+                try await keepingCurrentPaper(on: device.id) {
+                    _ = try await client.createPaper(newShow)
+                }
+            }
             await reloadQuietly()
             sidebarSelection = .slideshows
         } catch { present(error) }
@@ -287,7 +302,9 @@ final class AppModel {
         meta["selectedPapers"] = .object(Dictionary(uniqueKeysWithValues: ids.map { ($0, JSONValue.bool(true)) }))
         if case .number? = meta["currentSlide"] {} else { meta["currentSlide"] = .number(0) }
         do {
-            try await client.updatePaper(id: slideshow.id, body(for: slideshow, name: slideshow.name, meta: .object(meta)))
+            try await keepingCurrentPaper(on: slideshow.deviceId) {
+                try await client.updatePaper(id: slideshow.id, body(for: slideshow, name: slideshow.name, meta: .object(meta)))
+            }
             if devicesShowing(slideshow).isEmpty == false {
                 try await client.uploadImage(paperId: slideshow.id, files: [])
             }
@@ -298,6 +315,20 @@ final class AppModel {
     func addToSlideshow(_ slideshow: Paper, ids: Set<String>) async {
         let merged = Array(Set(slideshow.slideshowPaperIDs).union(ids.filter { paper(id: $0)?.isSlideshow == false }))
         await setSlideshowPhotos(slideshow, ids: merged)
+    }
+
+    /// The server makes any paper it creates or updates the frame's current one, even for a
+    /// rename. After such an edit, re-save the previously current paper to put it back.
+    private func keepingCurrentPaper(on deviceID: String?, _ edit: () async throws -> Void) async throws {
+        guard let org = selectedOrganizationID, let deviceID else { return try await edit() }
+        let before = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
+        try await edit()
+        guard let before else { return }
+        let after = try await client.devices(organization: org).first { $0.id == deviceID }?.paper
+        guard after != before,
+              let previous = try await client.papers(organization: org).first(where: { $0.id == before }),
+              previous.deviceId == deviceID else { return }
+        try await client.updatePaper(id: previous.id, body(for: previous, name: previous.name, meta: previous.meta))
     }
 
     private func body(for paper: Paper, name: String?, meta: JSONValue?) -> PaperBody {
