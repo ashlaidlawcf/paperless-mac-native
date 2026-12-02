@@ -3,28 +3,12 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("showInspector") private var showInspector = true
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
-                // Replace the system glass toggle with a flat one that matches the other buttons.
-                .toolbar(removing: .sidebarToggle)
-                .toolbar {
-                    ToolbarItem(placement: .automatic) {
-                        Button {
-                            withAnimation {
-                                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-                            }
-                        } label: {
-                            Label("Toggle Sidebar", systemImage: "sidebar.left")
-                        }
-                        .help("Show or hide the sidebar")
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
         } detail: {
             Group {
                 if !model.hasKey {
@@ -52,7 +36,6 @@ struct ContentView: View {
                     .help("Show or hide frame details")
                     .disabled(!model.hasKey)
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
         }
         .task { await model.refresh() }
@@ -135,11 +118,11 @@ struct WelcomeView: View {
                 .frame(maxWidth: 380)
             HStack {
                 SecureField("API Key", text: $key)
-                    .textFieldStyle(.roundedBorder)
+                    .glassField()
                     .frame(minWidth: 140, maxWidth: 300)
                     .onSubmit(connect)
                 Button("Connect", action: connect)
-                    .buttonStyle(.flatProminent)
+                    .buttonStyle(.glassProminent)
                     .fixedSize()
                     .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || connecting)
             }
@@ -181,7 +164,7 @@ struct SettingsView: View {
                         }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.flatProminent)
+                    .buttonStyle(.glassProminent)
                 }
             } header: {
                 Text("Account")
@@ -192,7 +175,7 @@ struct SettingsView: View {
             Section("Storage") {
                 LabeledContent("Image cache") {
                     Button("Clear") { Task { await ImageLoader.shared.clear() } }
-                        .buttonStyle(.flat)
+                        .buttonStyle(.glass)
                 }
             }
         }

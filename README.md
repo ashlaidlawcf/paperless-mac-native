@@ -12,6 +12,9 @@ A native SwiftUI app for managing the photos on a [paperlesspaper](https://paper
 - An inspector for each frame: what it's showing, model and resolution, and estimated battery level, last check-in, and recent wake-up/update activity
 - The API key is stored in the Keychain; images are cached on disk to stay under the 300 requests/minute limit
 
+## Requirements
+macOS 27 or later, and Xcode 27 to build.
+
 ## Build
 ```sh
 ./build-app.sh            # -> build/Paperless.app

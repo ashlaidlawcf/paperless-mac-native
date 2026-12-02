@@ -47,7 +47,7 @@ struct LibraryView: View {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.accentColor, lineWidth: 3)
-                    .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                    .glassEffect(.clear.tint(.accentColor.opacity(0.15)), in: .rect(cornerRadius: 12))
                     .padding(8)
                     .allowsHitTesting(false)
             }
@@ -232,7 +232,7 @@ struct LibraryView: View {
                 Text("Set up your frame in the paperlesspaper app first. It will appear here after that.")
             } actions: {
                 Button("Refresh") { Task { await model.refresh() } }
-                    .buttonStyle(.flat)
+                    .buttonStyle(.glass)
             }
         } else {
             ContentUnavailableView {
@@ -241,7 +241,7 @@ struct LibraryView: View {
                 Text("Drag photos from Finder or Photos to send them to your frame. They’re resized and dithered for the e-ink panel automatically.")
             } actions: {
                 Button("Choose Photos…") { model.importRequested = true }
-                    .buttonStyle(.flatProminent)
+                    .buttonStyle(.glassProminent)
             }
         }
     }
@@ -275,7 +275,6 @@ struct LibraryView: View {
             .help("Import photos from files (⇧⌘I)")
             .disabled(model.devices.isEmpty)
         }
-        .sharedBackgroundVisibility(.hidden)
     }
 
     // MARK: Import
@@ -320,8 +319,8 @@ struct PaperCell: View {
                             .font(.caption2.weight(.semibold))
                             .labelStyle(.titleAndIcon)
                             .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(.green, in: Capsule())
                             .foregroundStyle(.white)
+                            .glassEffect(.regular.tint(.green), in: .capsule)
                             .padding(6)
                             .help("Showing on \(showing.map(\.displayName).formatted())")
                     }
@@ -331,16 +330,15 @@ struct PaperCell: View {
                         Label("\(paper.slideshowPaperIDs.count)", systemImage: "play.rectangle.on.rectangle.fill")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .glassEffect(.regular, in: .capsule)
                             .padding(6)
                     }
                 }
                 .overlay {
                     if model.busyPaperIDs.contains(paper.id) {
-                        ZStack {
-                            Color.black.opacity(0.25)
-                            ProgressView().controlSize(.small).tint(.white)
-                        }
+                        ProgressView().controlSize(.small)
+                            .padding(10)
+                            .glassEffect(.regular, in: .circle)
                     }
                 }
                 .padding(5)
@@ -445,16 +443,15 @@ struct UploadStatusBar: View {
                     if active == nil {
                         Button("Dismiss") { model.dismissFailedUploads() }
                             .controlSize(.small)
-                            .buttonStyle(.flat)
+                            .buttonStyle(.glass)
                     }
                 }
-                Spacer()
             }
             .font(.callout)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.bar)
-            .overlay(alignment: .top) { Divider() }
+            .glassEffect(.regular, in: .capsule)
+            .padding(12)
         }
     }
 }

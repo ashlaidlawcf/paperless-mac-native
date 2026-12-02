@@ -22,8 +22,8 @@ struct PaperPreview: View {
                 .padding(28)
             }
             .frame(minWidth: 560, minHeight: 460)
-
-            Divider()
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(paper.displayName).font(.headline)
@@ -45,12 +45,15 @@ struct PaperPreview: View {
                     dismiss()
                 }
                 .disabled(device == nil)
-                .buttonStyle(.flat)
+                .buttonStyle(.glass)
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.flatProminent)
+                    .buttonStyle(.glassProminent)
             }
             .padding(14)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .padding(12)
+            .background(Color(nsColor: .underPageBackgroundColor))
         }
         .onKeyPress(.space) { dismiss(); return .handled }
     }
@@ -94,17 +97,17 @@ struct RenameSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Rename").font(.headline)
             TextField("Name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .glassField()
                 .frame(width: 300)
                 .onSubmit(save)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.flat)
+                    .buttonStyle(.glass)
                 Button("Rename", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.flatProminent)
+                    .buttonStyle(.glassProminent)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -148,7 +151,7 @@ struct NewSlideshowSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.flat)
+                    .buttonStyle(.glass)
                 Button("Create") {
                     guard let device = model.device(id: deviceID) else { return }
                     saving = true
@@ -158,7 +161,7 @@ struct NewSlideshowSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.flatProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(deviceID == nil || saving)
             }
             .padding([.horizontal, .bottom], 20)
@@ -179,16 +182,6 @@ struct SlideshowEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(slideshow.displayName).font(.headline)
-                    Text("\(ids.count) photo\(ids.count == 1 ? "" : "s") · Control-click photos in the library to add more")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(14)
-            Divider()
             ScrollView {
                 if ids.isEmpty {
                     ContentUnavailableView("No Photos", systemImage: "photo.on.rectangle",
@@ -203,12 +196,12 @@ struct SlideshowEditor: View {
                                     Button {
                                         ids.removeAll { $0 == id }
                                     } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.6))
-                                            .font(.title3)
+                                        Label("Remove from slideshow", systemImage: "xmark")
+                                            .labelStyle(.iconOnly)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.glass)
+                                    .buttonBorderShape(.circle)
+                                    .controlSize(.small)
                                     .padding(4)
                                     .help("Remove from slideshow")
                                 }
@@ -217,19 +210,33 @@ struct SlideshowEditor: View {
                 }
                 .padding(18)
             }
-            .frame(minWidth: 560, minHeight: 380)
-            Divider()
+            .frame(minWidth: 560, minHeight: 480)
+        }
+        .safeAreaBar(edge: .top) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(slideshow.displayName).font(.headline)
+                    Text("\(ids.count) photo\(ids.count == 1 ? "" : "s") · Control-click photos in the library to add more")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(14)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .padding(12)
+        }
+        .safeAreaBar(edge: .bottom) {
             HStack {
                 Button("Show on Frame") {
                     Task { await model.showOnFrame(slideshow) }
                     dismiss()
                 }
                 .disabled(model.device(id: slideshow.deviceId) == nil)
-                .buttonStyle(.flat)
+                .buttonStyle(.glass)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.flat)
+                    .buttonStyle(.glass)
                 Button("Save") {
                     saving = true
                     Task {
@@ -238,10 +245,12 @@ struct SlideshowEditor: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.flatProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(saving || Set(ids) == Set(slideshow.slideshowPaperIDs))
             }
             .padding(14)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .padding(12)
         }
         .onAppear { ids = slideshow.slideshowPaperIDs.filter { model.paper(id: $0) != nil } }
     }
