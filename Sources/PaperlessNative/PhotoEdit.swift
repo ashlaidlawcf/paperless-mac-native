@@ -13,6 +13,15 @@ struct PhotoEdit: Codable, Equatable, Sendable {
     /// The point of the rotated photo at the middle of the frame, 0–1 on each axis.
     var centerX = 0.5
     var centerY = 0.5
+    /// Optional so edits saved before adjustments existed still load.
+    private var savedLook: PhotoLook?
+
+    var look: PhotoLook {
+        get { savedLook ?? .neutral }
+        set { savedLook = newValue == .neutral ? nil : newValue }
+    }
+
+    init(landscape: Bool) { self.landscape = landscape }
 
     static let maxZoom = 5.0
 

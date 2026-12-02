@@ -8,7 +8,7 @@ A native SwiftUI app for managing the photos on a [paperlesspaper](https://paper
   - New photos don't replace the picture on the frame; choose one with Show on Frame
   - Images are cropped to fill the frame without stretching, then the server dithers them for the panel
 - Pinch to resize the photos
-- Edit a photo (⌘E): crop, rotate, fit, or auto-crop to fill. Full originals are kept in Application Support so edits can be redone
+- Edit a photo (⌘E): crop, rotate, fit, auto-crop to fill, or adjust light and color. Full originals are kept in Application Support so edits can be redone
 - A green "On Display" badge on whatever each frame is currently showing
 - Show on Frame, Rename, Delete (⌫), and Quick Look (Space or double-click), with an "On Frame" (dithered) / "Original" toggle
 - Create and edit slideshows

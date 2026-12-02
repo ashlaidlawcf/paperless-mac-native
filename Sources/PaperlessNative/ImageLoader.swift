@@ -94,7 +94,8 @@ enum ImagePrep {
     static func prepare(data: Data, suggestedName: String, frame: FrameModel, edit: PhotoEdit? = nil) -> Prepared? {
         guard let loaded = load(data) else { return nil }
         let edit = edit ?? .automatic(for: loaded)
-        guard let image = rotate(loaded, turns: edit.turns) else { return nil }
+        guard let adjusted = edit.look.apply(to: loaded),
+              let image = rotate(adjusted, turns: edit.turns) else { return nil }
         let size = frame.size(landscape: edit.landscape)
         guard let context = makeContext(size) else { return nil }
         var rect = edit.imageRect(image: CGSize(width: image.width, height: image.height), frame: size)

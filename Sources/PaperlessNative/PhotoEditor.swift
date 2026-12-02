@@ -24,11 +24,13 @@ struct PhotoEditor: View {
                     ProgressView()
                 }
             }
-            .frame(minWidth: 720, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity)
+            .frame(minWidth: 720, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
 
             VStack(spacing: 10) {
                 if image != nil {
                     EditorControls(edit: $edit)
+                        .disabled(saving)
+                    LookControls(look: $edit.look)
                         .disabled(saving)
                     if !hasOriginal {
                         Text("The full original isn’t on this Mac, so you can only edit the version already on the server.")
@@ -40,10 +42,14 @@ struct PhotoEditor: View {
                 }
                 HStack {
                     Button("Auto-Crop") {
-                        if let image { edit = .automatic(for: image) }
+                        if let image {
+                            let look = edit.look
+                            edit = .automatic(for: image)
+                            edit.look = look
+                        }
                     }
                     .buttonStyle(.glass)
-                    .help("Undo all edits and fill the frame")
+                    .help("Undo cropping and rotating, and fill the frame")
                     .disabled(image == nil || saving)
                     Spacer()
                     if saving { ProgressView().controlSize(.small) }
@@ -62,7 +68,7 @@ struct PhotoEditor: View {
             }
             .padding(16)
         }
-        .frame(idealWidth: 900, idealHeight: 700)
+        .frame(idealWidth: 900, idealHeight: 780)
         .interactiveDismissDisabled(saving)
         .task { await load() }
     }
@@ -70,7 +76,7 @@ struct PhotoEditor: View {
     private func load() async {
         do {
             let loaded = try await model.editableSource(for: paper)
-            guard let cg = ImagePrep.load(loaded.data, maxPixel: 2400) else {
+            guard let cg = ImagePrep.load(loaded.data, maxPixel: 2000) else {
                 error = "macOS can’t read this image."
                 return
             }
@@ -155,6 +161,7 @@ struct CropCanvas: View {
     let image: CGImage
     let frame: FrameModel
     @Binding var edit: PhotoEdit
+    @State private var adjusted: CGImage?
     @State private var rotated: CGImage?
     @State private var dragStart: PhotoEdit?
     @State private var pinchStart: Double?
@@ -219,7 +226,14 @@ struct CropCanvas: View {
             )
         }
         .onChange(of: edit.turns, initial: true) { _, turns in
-            rotated = ImagePrep.rotate(image, turns: turns)
+            rotated = ImagePrep.rotate(adjusted ?? image, turns: turns)
+        }
+        .task(id: edit.look) {
+            let look = edit.look, source = image
+            let result = await Task.detached(priority: .userInitiated) { look.apply(to: source) }.value
+            guard !Task.isCancelled, let result else { return }
+            adjusted = result
+            rotated = ImagePrep.rotate(result, turns: edit.turns)
         }
         .accessibilityLabel("Photo crop. Drag to move the photo.")
     }
