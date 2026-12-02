@@ -137,6 +137,22 @@ final class AppModel {
         }
     }
 
+    func refreshFrameStatus() async { await loadBatteries() }
+
+    /// Returns whether the new interval was saved.
+    func setUpdateInterval(_ seconds: Int, for device: Device) async -> Bool {
+        do {
+            try await serially {
+                let meta = try await self.client.setUpdateInterval(seconds, deviceID: device.id)
+                if let i = self.devices.firstIndex(where: { $0.id == device.id }) { self.devices[i].meta = meta }
+            }
+            return true
+        } catch {
+            present(error)
+            return false
+        }
+    }
+
     private func reloadQuietly() async {
         try? await loadOrganizationContents()
     }

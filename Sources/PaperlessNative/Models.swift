@@ -88,7 +88,14 @@ struct Device: Decodable, Identifiable, Hashable, Sendable {
     let kind: String?
     let organization: String?
     let paper: String?
-    let meta: JSONValue?
+    var meta: JSONValue?
+
+    /// Seconds between the frame's checks for a new picture.
+    var updateInterval: Int {
+        meta?["sleepTime"]?.stringValue.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? UpdateInterval.standard
+    }
+
+    var hasUpdateSchedule: Bool { meta?["updateSchedule"]?["enabled"] == .bool(true) }
 
     enum CodingKeys: String, CodingKey { case id, name, deviceId, kind, organization, paper, meta }
 

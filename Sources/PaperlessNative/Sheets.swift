@@ -295,6 +295,7 @@ struct FrameInspector: View {
                     if let seen = model.batteries[device.id]?.lastSeen {
                         LabeledContent("Last Seen") { Text(seen, format: .relative(presentation: .named)) }
                     }
+                    UpdateRows(device: device)
                     LabeledContent("Model", value: device.model.name)
                     LabeledContent("Resolution", value: "\(device.model.width) × \(device.model.height)")
                     if let serial = device.deviceId {

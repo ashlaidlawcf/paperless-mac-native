@@ -14,6 +14,8 @@ struct BatteryStatus: Equatable, Sendable {
 
     let state: State
     let lastSeen: Date?
+    /// When the frame is expected to check for a new picture.
+    let nextUpdate: Date?
     /// True when the frame missed its expected check-in, so the reading can't be trusted.
     let isStale: Bool
     /// Last percentage seen while running on battery, remembered by the app.
@@ -33,15 +35,18 @@ struct BatteryStatus: Equatable, Sendable {
         lastSeen = date("lastReachableAgo")
         let interval = number("sleepTime").flatMap { $0 > 0 ? $0 : nil }
         var stale = false
+        var upcoming: Date?
         if let seen = lastSeen {
             var expected = interval.map { seen.addingTimeInterval($0) }
             if let next = date("nextDeviceSync"), next > seen { expected = next }
+            upcoming = expected
             // Allow one missed wake-up, or 48 hours if we don't know the schedule.
             let deadline = expected?.addingTimeInterval(max(15 * 60, interval ?? 0))
                 ?? seen.addingTimeInterval(48 * 3600)
             stale = now > deadline
         }
         isStale = stale
+        nextUpdate = upcoming
 
         // The frames report the whole 4×AA pack in millivolts.
         let isFrame = kind == "epd7" || kind == "openpaper13"
