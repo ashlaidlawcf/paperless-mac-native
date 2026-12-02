@@ -11,7 +11,8 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var confirmDelete = false
     @State private var newSlideshowIDs: [String]?
-    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showPhotosLibrary = false
+    @State private var choosingFiles = false
     @State private var pendingImport: PendingImport?
     @State private var isDropTargeted = false
     @FocusState private var gridFocused: Bool
@@ -62,20 +63,31 @@ struct LibraryView: View {
         } isTargeted: { isDropTargeted = $0 }
         .safeAreaInset(edge: .bottom) { UploadStatusBar() }
         .toolbar { toolbar }
-        .fileImporter(isPresented: $model.importRequested, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result, !urls.isEmpty { beginImport(.files(urls)) }
-        }
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
+        .onChange(of: model.importRequested, initial: true) { _, requested in
+            guard requested else { return }
+            model.importRequested = false
+            guard !choosingFiles else { return }
+            choosingFiles = true
             Task {
-                var loaded: [(name: String, data: Data)] = []
-                for (i, item) in items.enumerated() {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        loaded.append((name: "Photo \(i + 1)", data: data))
+                let urls = await FilePicker.chooseImages()
+                choosingFiles = false
+                if !urls.isEmpty { beginImport(.files(urls)) }
+            }
+        }
+        .sheet(isPresented: $showPhotosLibrary) {
+            PhotosLibrarySheet { items in
+                Task {
+                    var loaded: [(name: String, data: Data)] = []
+                    for (i, item) in items.enumerated() {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            loaded.append((name: "Photo \(i + 1)", data: data))
+                        }
                     }
+                    if loaded.count < items.count {
+                        model.errorMessage = "Some photos couldn’t be loaded from your Photos library."
+                    }
+                    if !loaded.isEmpty { beginImport(.data(loaded)) }
                 }
-                photoItems = []
-                if !loaded.isEmpty { beginImport(.data(loaded)) }
             }
         }
         .onChange(of: model.sidebarSelection) { selection = [] }
@@ -273,7 +285,9 @@ struct LibraryView: View {
                 }
                 .help("Show the selected photo on its frame at the next wake-up")
             }
-            PhotosPicker(selection: $photoItems, maxSelectionCount: 50, matching: .images) {
+            Button {
+                showPhotosLibrary = true
+            } label: {
                 Label("Photos Library", systemImage: "photo.stack")
             }
             .help("Add photos from your Photos library")
