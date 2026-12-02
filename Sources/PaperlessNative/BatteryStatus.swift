@@ -4,7 +4,9 @@ import Foundation
 /// Mirrors paperlesspaper-web/src/helpers/devices/batteryStatus.ts.
 struct BatteryStatus: Equatable, Sendable {
     enum State: Equatable, Sendable {
-        case unknown, usb
+        case unknown
+        /// `percent` is nil when the voltage isn't believable, which is common on USB power.
+        case usb(percent: Int?)
         /// `percent` is nil when the frame reports charging without a usable voltage.
         case charging(percent: Int?)
         case battery(percent: Int, low: Bool)
@@ -14,6 +16,8 @@ struct BatteryStatus: Equatable, Sendable {
     let lastSeen: Date?
     /// True when the frame missed its expected check-in, so the reading can't be trusted.
     let isStale: Bool
+    /// Last percentage seen while running on battery, remembered by the app.
+    var lastBatteryPercent: Int?
 
     init(kind: String?, deviceStatus s: JSONValue?, now: Date = Date()) {
         func number(_ key: String) -> Double? {
@@ -50,7 +54,9 @@ struct BatteryStatus: Equatable, Sendable {
         if lastSeen == nil || stale {
             state = .unknown
         } else if isPaperFrame, s?["usbConnected"] == .bool(true) {
-            state = .usb
+            let mv = number("batLevel") ?? 0
+            let believable = mv >= low && mv <= high * 1.1
+            state = .usb(percent: believable ? percent.map { Int($0.rounded()) } : nil)
         } else if s?["chargerState"]?.stringValue == "charging" {
             state = .charging(percent: percent.map { Int($0.rounded()) })
         } else if let percent {
@@ -58,6 +64,16 @@ struct BatteryStatus: Equatable, Sendable {
         } else {
             state = .unknown
         }
+    }
+
+    var help: String {
+        if case .usb(let p) = state {
+            if p != nil { return "Estimated while plugged in, so it may be less accurate" }
+            return lastBatteryPercent == nil
+                ? "No believable battery reading yet. Unplug the USB cable and wake the frame to get one."
+                : "Last reading taken on battery power"
+        }
+        return "Estimated from the frame’s last voltage reading"
     }
 
     var isLow: Bool {
@@ -68,7 +84,9 @@ struct BatteryStatus: Equatable, Sendable {
     var label: String {
         switch state {
         case .unknown: return isStale ? "Not heard from lately" : "Unknown"
-        case .usb: return "USB power"
+        case .usb(let p):
+            if let p { return "USB power, about \(p)%" }
+            return lastBatteryPercent.map { "USB power, last \($0)%" } ?? "USB power"
         case .charging(let p): return p.map { "Charging, about \($0)%" } ?? "Charging"
         case .battery(let p, _): return "About \(p)%"
         }

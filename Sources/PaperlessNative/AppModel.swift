@@ -126,7 +126,13 @@ final class AppModel {
                 batteries[device.id] = nil
                 continue
             }
-            batteries[device.id] = BatteryStatus(kind: device.kind, deviceStatus: status)
+            var battery = BatteryStatus(kind: device.kind, deviceStatus: status)
+            let key = "lastBatteryPercent-\(device.id)"
+            if case .battery(let percent, _) = battery.state {
+                UserDefaults.standard.set(percent, forKey: key)
+            }
+            battery.lastBatteryPercent = UserDefaults.standard.object(forKey: key) as? Int
+            batteries[device.id] = battery
         }
     }
 

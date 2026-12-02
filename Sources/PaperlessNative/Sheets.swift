@@ -290,7 +290,7 @@ struct FrameInspector: View {
                         let battery = model.batteries[device.id]
                         Label(battery?.label ?? "Unknown", systemImage: battery?.symbol ?? "questionmark.circle")
                             .foregroundStyle(battery?.isLow == true ? Color.red : Color.secondary)
-                            .help("Estimated from the frame’s last voltage reading")
+                            .help(battery?.help ?? "")
                     }
                     if let seen = model.batteries[device.id]?.lastSeen {
                         LabeledContent("Last Seen") { Text(seen, format: .relative(presentation: .named)) }
