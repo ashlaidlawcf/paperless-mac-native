@@ -1,0 +1,316 @@
+import AppKit
+import Observation
+import SwiftUI
+
+enum SidebarItem: Hashable {
+    case allPhotos
+    case slideshows
+    case frame(String)
+}
+
+struct UploadJob: Identifiable {
+    let id = UUID()
+    let name: String
+    var state: State = .waiting
+    enum State: Equatable { case waiting, uploading, done, failed(String) }
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    var apiKey: String {
+        didSet { client.apiKey = apiKey }
+    }
+    let client: APIClient
+
+    var organizations: [Organization] = []
+    var selectedOrganizationID: String? {
+        didSet {
+            if oldValue != selectedOrganizationID {
+                UserDefaults.standard.set(selectedOrganizationID, forKey: "selectedOrganization")
+            }
+        }
+    }
+    var devices: [Device] = []
+    var papers: [Paper] = []
+    var batteries: [String: BatteryStatus] = [:]
+    var sidebarSelection: SidebarItem? = .allPhotos
+    var isLoading = false
+    var hasLoaded = false
+    var errorMessage: String?
+    var uploads: [UploadJob] = []
+    var busyPaperIDs: Set<String> = []
+    var importRequested = false
+
+    init() {
+        let key = Keychain.load()
+        apiKey = key
+        client = APIClient(apiKey: key)
+        selectedOrganizationID = UserDefaults.standard.string(forKey: "selectedOrganization")
+    }
+
+    var hasKey: Bool { !apiKey.isEmpty }
+
+    var selectedOrganization: Organization? {
+        organizations.first { $0.id == selectedOrganizationID }
+    }
+
+    var currentPaperIDs: Set<String> { Set(devices.compactMap(\.paper)) }
+
+    func device(id: String?) -> Device? { devices.first { $0.id == id } }
+    func paper(id: String) -> Paper? { papers.first { $0.id == id } }
+
+    func devicesShowing(_ paper: Paper) -> [Device] {
+        devices.filter { $0.paper == paper.id }
+    }
+
+    var slideshows: [Paper] { papers.filter(\.isSlideshow) }
+
+    func papers(for item: SidebarItem?) -> [Paper] {
+        switch item {
+        case .slideshows: return slideshows
+        case .frame(let id): return papers.filter { $0.deviceId == id }
+        case .allPhotos, .none: return papers.filter { !$0.isSlideshow }
+        }
+    }
+
+    // MARK: Loading
+
+    func saveKey(_ key: String) async {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        Keychain.save(trimmed)
+        apiKey = trimmed
+        organizations = []
+        devices = []
+        papers = []
+        hasLoaded = false
+        await ImageLoader.shared.clear()
+        await refresh()
+    }
+
+    func refresh() async {
+        guard hasKey else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            organizations = try await client.organizations()
+            if selectedOrganization == nil { selectedOrganizationID = organizations.first?.id }
+            try await loadOrganizationContents()
+            hasLoaded = true
+        } catch {
+            present(error)
+        }
+    }
+
+    func switchOrganization(to id: String) async {
+        selectedOrganizationID = id
+        sidebarSelection = .allPhotos
+        isLoading = true
+        defer { isLoading = false }
+        do { try await loadOrganizationContents() } catch { present(error) }
+    }
+
+    private func loadOrganizationContents() async throws {
+        guard let org = selectedOrganizationID else { devices = []; papers = []; return }
+        async let d = client.devices(organization: org)
+        async let p = client.papers(organization: org)
+        devices = try await d
+        papers = try await p
+        Task { await loadBatteries() }
+    }
+
+    /// Runs separately so a missing battery reading never blocks the library.
+    private func loadBatteries() async {
+        for device in devices {
+            guard let status = try? await client.deviceStatus(id: device.id) else {
+                batteries[device.id] = nil
+                continue
+            }
+            batteries[device.id] = BatteryStatus(kind: device.kind, deviceStatus: status)
+        }
+    }
+
+    private func reloadQuietly() async {
+        try? await loadOrganizationContents()
+    }
+
+    func present(_ error: Error) {
+        if (error as? URLError)?.code == .cancelled { return }
+        errorMessage = error.localizedDescription
+    }
+
+    // MARK: Importing
+
+    /// Default frame for imports: the selected frame, else the only frame.
+    var defaultImportDevice: Device? {
+        if case .frame(let id) = sidebarSelection, let d = device(id: id) { return d }
+        return devices.count == 1 ? devices.first : nil
+    }
+
+    func importFiles(_ urls: [URL], to device: Device, showOnFrame: Bool = true) async {
+        let items: [(String, () -> Data?)] = urls.map { url in
+            (url.lastPathComponent, {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try? Data(contentsOf: url)
+            })
+        }
+        await importItems(items, to: device)
+    }
+
+    func importData(_ items: [(name: String, data: Data)], to device: Device) async {
+        await importItems(items.map { item in (item.name, { item.data }) }, to: device)
+    }
+
+    private func importItems(_ items: [(String, () -> Data?)], to device: Device) async {
+        guard let org = selectedOrganizationID else { return }
+        let jobs = items.map { UploadJob(name: $0.0) }
+        uploads.append(contentsOf: jobs)
+
+        for (job, item) in zip(jobs, items) {
+            setJob(job.id, .uploading)
+            do {
+                guard let raw = item.1(),
+                      let prepared = ImagePrep.prepare(data: raw, suggestedName: item.0) else {
+                    throw APIError.http(0, "“\(item.0)” isn’t an image macOS can read.")
+                }
+                let meta: JSONValue = .object([
+                    "id": .string(UUID().uuidString.lowercased()),
+                    "lut": .string("default"),
+                    "orientation": .string(prepared.orientation),
+                    "frameKind": .string(device.kind ?? "epd7"),
+                ])
+                let body = PaperBody(
+                    name: (item.0 as NSString).deletingPathExtension,
+                    deviceId: device.id, kind: "image", meta: meta, organization: org
+                )
+                let paper = try await client.createPaper(body)
+                // Sending only `picture` lets the server resize and dither for the panel.
+                try await client.uploadImage(paperId: paper.id, files: [
+                    .init(field: "picture", filename: prepared.filename, mimeType: "image/jpeg", data: prepared.data)
+                ])
+                setJob(job.id, .done)
+            } catch {
+                setJob(job.id, .failed(error.localizedDescription))
+            }
+        }
+        await reloadQuietly()
+        // Let finished jobs linger briefly so the user sees them complete.
+        try? await Task.sleep(for: .seconds(3))
+        uploads.removeAll { job in jobs.contains { $0.id == job.id } && job.state == .done }
+    }
+
+    private func setJob(_ id: UUID, _ state: UploadJob.State) {
+        if let i = uploads.firstIndex(where: { $0.id == id }) { uploads[i].state = state }
+    }
+
+    func dismissFailedUploads() {
+        uploads.removeAll { if case .failed = $0.state { return true }; return false }
+    }
+
+    // MARK: Actions
+
+    /// Makes this paper the one the frame shows at its next wake-up.
+    func showOnFrame(_ paper: Paper) async {
+        busyPaperIDs.insert(paper.id)
+        defer { busyPaperIDs.remove(paper.id) }
+        do {
+            if paper.isPhoto {
+                // Re-send the stored images: device-ready .png as-is, original kept for edits.
+                let devicePNG = try await client.download(client.signedImageURL(paperId: paper.id, kind: ".png"))
+                var files: [APIClient.UploadFile] = []
+                var original: (Data, String)?
+                for kind in ["original.jpg", "original.png"] {
+                    if let url = try? await client.signedImageURL(paperId: paper.id, kind: kind),
+                       let data = try? await client.download(url) {
+                        original = (data, kind); break
+                    }
+                }
+                if let original {
+                    files.append(.init(field: "picture", filename: original.1,
+                                       mimeType: original.1.hasSuffix("jpg") ? "image/jpeg" : "image/png", data: original.0))
+                }
+                files.append(.init(field: "pictureDevice", filename: "device.png", mimeType: "image/png", data: devicePNG))
+                try await client.uploadImage(paperId: paper.id, files: files, forceUpload: true)
+            } else {
+                // Slideshows and integrations are rendered server-side.
+                try await client.uploadImage(paperId: paper.id, files: [], forceUpload: true)
+            }
+            await reloadQuietly()
+        } catch {
+            present(error)
+        }
+    }
+
+    func rename(_ paper: Paper, to name: String) async {
+        do {
+            try await client.updatePaper(id: paper.id, body(for: paper, name: name, meta: paper.meta))
+            if let i = papers.firstIndex(where: { $0.id == paper.id }) { papers[i].name = name }
+        } catch { present(error) }
+    }
+
+    func delete(_ ids: Set<String>) async {
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for id in ids { group.addTask { try await self.client.deletePaper(id: id) } }
+                try await group.waitForAll()
+            }
+        } catch { present(error) }
+        papers.removeAll { ids.contains($0.id) }
+        await reloadQuietly()
+    }
+
+    func createSlideshow(named name: String, with ids: [String], on device: Device, showNow: Bool) async {
+        guard let org = selectedOrganizationID else { return }
+        let photos = ids.compactMap(paper(id:)).filter { !$0.isSlideshow }
+        let orientation = photos.first?.orientation ?? "portrait"
+        let meta: JSONValue = .object([
+            "id": .string(UUID().uuidString.lowercased()),
+            "lut": .string("default"),
+            "orientation": .string(orientation),
+            "frameKind": .string(device.kind ?? "epd7"),
+            "deviceId": .string(device.id),
+            "selectedPapers": .object(Dictionary(uniqueKeysWithValues: photos.map { ($0.id, JSONValue.bool(true)) })),
+            "currentSlide": .number(0),
+        ])
+        do {
+            let show = try await client.createPaper(PaperBody(
+                name: name.isEmpty ? nil : name, deviceId: device.id, kind: "slides", meta: meta, organization: org))
+            if showNow { try await client.uploadImage(paperId: show.id, files: []) }
+            await reloadQuietly()
+            sidebarSelection = .slideshows
+        } catch { present(error) }
+    }
+
+    func setSlideshowPhotos(_ slideshow: Paper, ids: [String]) async {
+        var meta = slideshow.meta?.objectValue ?? [:]
+        meta["selectedPapers"] = .object(Dictionary(uniqueKeysWithValues: ids.map { ($0, JSONValue.bool(true)) }))
+        if case .number? = meta["currentSlide"] {} else { meta["currentSlide"] = .number(0) }
+        do {
+            try await client.updatePaper(id: slideshow.id, body(for: slideshow, name: slideshow.name, meta: .object(meta)))
+            if devicesShowing(slideshow).isEmpty == false {
+                try await client.uploadImage(paperId: slideshow.id, files: [])
+            }
+            await reloadQuietly()
+        } catch { present(error) }
+    }
+
+    func addToSlideshow(_ slideshow: Paper, ids: Set<String>) async {
+        let merged = Array(Set(slideshow.slideshowPaperIDs).union(ids.filter { paper(id: $0)?.isSlideshow == false }))
+        await setSlideshowPhotos(slideshow, ids: merged)
+    }
+
+    private func body(for paper: Paper, name: String?, meta: JSONValue?) -> PaperBody {
+        PaperBody(
+            name: name,
+            deviceId: paper.deviceId ?? "",
+            kind: paper.kind ?? "image",
+            meta: meta ?? .object([:]),
+            organization: paper.organization ?? selectedOrganizationID ?? ""
+        )
+    }
+
+    func events(for device: Device) async -> [DeviceEvent] {
+        (try? await client.events(deviceId: device.id)) ?? []
+    }
+}
