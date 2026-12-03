@@ -67,6 +67,12 @@ final class AppModel {
 
     var slideshows: [Paper] { papers.filter(\.isSlideshow) }
 
+    /// Photos made for this frame, so each one matches its screen.
+    func slideshowPhotoIDs(for device: Device?) -> [String] {
+        guard let device else { return [] }
+        return papers.filter { $0.isPhoto && $0.deviceId == device.id }.map(\.id)
+    }
+
     func papers(for item: SidebarItem?) -> [Paper] {
         switch item {
         case .slideshows: return slideshows
@@ -419,15 +425,15 @@ final class AppModel {
         await reloadQuietly()
     }
 
-    func createSlideshow(named name: String, with ids: [String], on device: Device, showNow: Bool) async {
-        try? await serially { await self.saveNewSlideshow(named: name, with: ids, on: device, showNow: showNow) }
+    func createSlideshow(named name: String, with ids: [String], on device: Device, shuffle: Bool, showNow: Bool) async {
+        try? await serially { await self.saveNewSlideshow(named: name, with: ids, on: device, shuffle: shuffle, showNow: showNow) }
     }
 
-    private func saveNewSlideshow(named name: String, with ids: [String], on device: Device, showNow: Bool) async {
+    private func saveNewSlideshow(named name: String, with ids: [String], on device: Device, shuffle: Bool, showNow: Bool) async {
         guard let org = selectedOrganizationID else { return }
         let photos = ids.compactMap(paper(id:)).filter { !$0.isSlideshow }
         let orientation = photos.first?.orientation ?? "portrait"
-        let meta: JSONValue = .object([
+        var meta: [String: JSONValue] = [
             "id": .string(UUID().uuidString.lowercased()),
             "lut": .string("default"),
             "orientation": .string(orientation),
@@ -435,10 +441,11 @@ final class AppModel {
             "deviceId": .string(device.id),
             "selectedPapers": .object(Dictionary(uniqueKeysWithValues: photos.map { ($0.id, JSONValue.bool(true)) })),
             "currentSlide": .number(0),
-        ])
+        ]
+        if shuffle { meta["order"] = .string("random") }
         do {
             let newShow = PaperBody(
-                name: name.isEmpty ? nil : name, deviceId: device.id, kind: "slides", meta: meta, organization: org)
+                name: name.isEmpty ? nil : name, deviceId: device.id, kind: "slides", meta: .object(meta), organization: org)
             if showNow {
                 let show = try await client.createPaper(newShow)
                 try await client.uploadImage(paperId: show.id, files: [])
@@ -452,19 +459,21 @@ final class AppModel {
         } catch { present(error) }
     }
 
-    func setSlideshowPhotos(_ slideshow: Paper, ids: [String]) async {
-        try? await serially { await self.saveSlideshowPhotos(slideshow, ids: ids) }
+    func updateSlideshow(_ slideshow: Paper, ids: [String], shuffle: Bool) async {
+        try? await serially { await self.saveSlideshow(slideshow, ids: ids, shuffle: shuffle) }
     }
 
-    private func saveSlideshowPhotos(_ slideshow: Paper, ids: [String]) async {
+    private func saveSlideshow(_ slideshow: Paper, ids: [String], shuffle: Bool) async {
         var meta = slideshow.meta?.objectValue ?? [:]
         meta["selectedPapers"] = .object(Dictionary(uniqueKeysWithValues: ids.map { ($0, JSONValue.bool(true)) }))
+        if shuffle { meta["order"] = .string("random") } else { meta["order"] = nil }
         if case .number? = meta["currentSlide"] {} else { meta["currentSlide"] = .number(0) }
         do {
             try await keepingCurrentPaper(on: slideshow.deviceId) {
                 try await client.updatePaper(id: slideshow.id, body(for: slideshow, name: slideshow.name, meta: .object(meta)))
             }
-            if devicesShowing(slideshow).isEmpty == false {
+            // Uploading moves to the next photo, so a shuffle change alone doesn't upload.
+            if Set(ids) != Set(slideshow.slideshowPaperIDs), devicesShowing(slideshow).isEmpty == false {
                 try await client.uploadImage(paperId: slideshow.id, files: [])
             }
             await reloadQuietly()
@@ -473,7 +482,7 @@ final class AppModel {
 
     func addToSlideshow(_ slideshow: Paper, ids: Set<String>) async {
         let merged = Array(Set(slideshow.slideshowPaperIDs).union(ids.filter { paper(id: $0)?.isSlideshow == false }))
-        await setSlideshowPhotos(slideshow, ids: merged)
+        await updateSlideshow(slideshow, ids: merged, shuffle: slideshow.isShuffled)
     }
 
     /// The server makes any paper it creates or updates the frame's current one, even for a

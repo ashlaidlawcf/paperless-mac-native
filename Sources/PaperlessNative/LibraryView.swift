@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var confirmDelete = false
     @State private var newSlideshowIDs: [String]?
+    @State private var makingLibrarySlideshow = false
     @State private var showPhotosLibrary = false
     @State private var choosingFiles = false
     @State private var pendingImport: PendingImport?
@@ -27,6 +28,16 @@ struct LibraryView: View {
 
     private var item: SidebarItem? { model.sidebarSelection }
     private var entries: [Paper] { model.papers(for: item) }
+
+    private var currentFrameID: String? {
+        if case .frame(let id) = item { return id }
+        return nil
+    }
+
+    private var canMakeLibrarySlideshow: Bool {
+        let devices = currentFrameID.flatMap { model.device(id: $0) }.map { [$0] } ?? model.devices
+        return devices.contains { !model.slideshowPhotoIDs(for: $0).isEmpty }
+    }
 
     private var title: String {
         switch item {
@@ -126,6 +137,9 @@ struct LibraryView: View {
         }
         .sheet(isPresented: Binding(get: { newSlideshowIDs != nil }, set: { if !$0 { newSlideshowIDs = nil } })) {
             NewSlideshowSheet(photoIDs: newSlideshowIDs ?? [])
+        }
+        .sheet(isPresented: $makingLibrarySlideshow) {
+            NewSlideshowSheet(photoIDs: nil, preferredDeviceID: currentFrameID)
         }
     }
 
@@ -256,7 +270,11 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("No Slideshows", systemImage: "play.rectangle.on.rectangle")
             } description: {
-                Text("Select some photos, then Control-click and choose New Slideshow.")
+                Text("Use every photo on a frame, or select some photos, Control-click, and choose New Slideshow.")
+            } actions: {
+                Button("Use All Photos…") { makingLibrarySlideshow = true }
+                    .buttonStyle(.glassProminent)
+                    .disabled(!canMakeLibrarySlideshow)
             }
         } else if model.devices.isEmpty {
             ContentUnavailableView {
@@ -304,6 +322,13 @@ struct LibraryView: View {
                     .help("Crop, rotate, or fit the photo (⌘E)")
                 }
             }
+            Button {
+                makingLibrarySlideshow = true
+            } label: {
+                Label("Slideshow with All Photos", systemImage: "play.rectangle.on.rectangle")
+            }
+            .help("Make a slideshow from every photo on a frame")
+            .disabled(!canMakeLibrarySlideshow)
             Button {
                 showPhotosLibrary = true
             } label: {

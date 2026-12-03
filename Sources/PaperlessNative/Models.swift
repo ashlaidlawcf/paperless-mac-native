@@ -169,6 +169,7 @@ struct Paper: Decodable, Identifiable, Hashable, Sendable {
     }
 
     var isSlideshow: Bool { kind == "slides" }
+    var isShuffled: Bool { meta?["order"]?.stringValue == "random" }
     var isPhoto: Bool { kind == "image" || kind == "printer" }
 
     var displayName: String {

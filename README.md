@@ -11,7 +11,7 @@ A native SwiftUI app for managing the photos on a [paperlesspaper](https://paper
 - Edit a photo (⌘E): crop, rotate, fit, auto-crop to fill, or adjust light and color. Full originals are kept in Application Support so edits can be redone
 - A green "On Display" badge on whatever each frame is currently showing
 - Show on Frame, Rename, Delete (⌫), and Quick Look (Space or double-click), with an "On Frame" (dithered) / "Original" toggle
-- Create and edit slideshows
+- Create and edit slideshows, including one from every photo on a frame, with optional shuffle
 - An inspector for each frame: what it's showing, model and resolution, and estimated battery level, last check-in, next update, how often it checks, a night sleep schedule, and recent wake-up/update activity
 - The API key is stored in the Keychain; images are cached on disk to stay under the 300 requests/minute limit
 

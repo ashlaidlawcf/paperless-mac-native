@@ -123,24 +123,30 @@ struct RenameSheet: View {
 struct NewSlideshowSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let photoIDs: [String]
+    /// Nil makes a slideshow of every photo on the chosen frame.
+    let photoIDs: [String]?
+    var preferredDeviceID: String?
     @State private var name = ""
     @State private var deviceID: String?
+    @State private var shuffle = false
     @State private var showNow = true
     @State private var saving = false
+
+    private var ids: [String] { photoIDs ?? model.slideshowPhotoIDs(for: model.device(id: deviceID)) }
 
     var body: some View {
         Form {
             Section {
-                TextField("Name", text: $name, prompt: Text("Slideshow"))
+                TextField("Name", text: $name, prompt: Text(photoIDs == nil ? "All Photos" : "Slideshow"))
                 Picker("Frame", selection: $deviceID) {
                     ForEach(model.devices) { Text($0.displayName).tag(Optional($0.id)) }
                 }
+                Toggle("Shuffle", isOn: $shuffle)
                 Toggle("Start showing it now", isOn: $showNow)
             } header: {
-                Text("New Slideshow")
+                Text(photoIDs == nil ? "New Slideshow with All Photos" : "New Slideshow")
             } footer: {
-                Text("\(photoIDs.count) photo\(photoIDs.count == 1 ? "" : "s"). The frame moves to the next photo each time it wakes up.")
+                Text("\(ids.count) photo\(ids.count == 1 ? "" : "s"). The frame moves to the next photo each time it wakes up.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -156,19 +162,19 @@ struct NewSlideshowSheet: View {
                     guard let device = model.device(id: deviceID) else { return }
                     saving = true
                     Task {
-                        await model.createSlideshow(named: name, with: photoIDs, on: device, showNow: showNow)
+                        await model.createSlideshow(named: name.isEmpty && photoIDs == nil ? "All Photos" : name, with: ids, on: device, shuffle: shuffle, showNow: showNow)
                         dismiss()
                     }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
-                .disabled(deviceID == nil || saving)
+                .disabled(deviceID == nil || ids.isEmpty || saving)
             }
             .padding([.horizontal, .bottom], 20)
         }
         .onAppear {
-            let firstDevice = photoIDs.compactMap { model.paper(id: $0)?.deviceId }.first
-            deviceID = firstDevice ?? model.devices.first?.id
+            let firstDevice = photoIDs?.compactMap { model.paper(id: $0)?.deviceId }.first
+            deviceID = firstDevice ?? preferredDeviceID ?? model.devices.first { !model.slideshowPhotoIDs(for: $0).isEmpty }?.id ?? model.devices.first?.id
         }
     }
 }
@@ -178,6 +184,7 @@ struct SlideshowEditor: View {
     @Environment(\.dismiss) private var dismiss
     let slideshow: Paper
     @State private var ids: [String] = []
+    @State private var shuffle = false
     @State private var saving = false
 
     var body: some View {
@@ -220,6 +227,8 @@ struct SlideshowEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Toggle("Shuffle", isOn: $shuffle)
+                    .toggleStyle(.switch)
             }
             .padding(14)
             .glassEffect(.regular, in: .rect(cornerRadius: 24))
@@ -240,19 +249,22 @@ struct SlideshowEditor: View {
                 Button("Save") {
                     saving = true
                     Task {
-                        await model.setSlideshowPhotos(slideshow, ids: ids)
+                        await model.updateSlideshow(slideshow, ids: ids, shuffle: shuffle)
                         dismiss()
                     }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
-                .disabled(saving || Set(ids) == Set(slideshow.slideshowPaperIDs))
+                .disabled(saving || (Set(ids) == Set(slideshow.slideshowPaperIDs) && shuffle == slideshow.isShuffled))
             }
             .padding(14)
             .glassEffect(.regular, in: .rect(cornerRadius: 24))
             .padding(12)
         }
-        .onAppear { ids = slideshow.slideshowPaperIDs.filter { model.paper(id: $0) != nil } }
+        .onAppear {
+            ids = slideshow.slideshowPaperIDs.filter { model.paper(id: $0) != nil }
+            shuffle = slideshow.isShuffled
+        }
     }
 }
 
